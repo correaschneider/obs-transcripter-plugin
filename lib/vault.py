@@ -368,6 +368,39 @@ def cmd_gallery(a) -> int:
     return 0
 
 
+MIX_AUDIO = "track1_mix.m4a"
+
+
+def build_mix_audio(src: str) -> str | None:
+    """Junta a faixa 1 (mix eu + eles) de todas as partNNN.mka num track1_mix.m4a, sem recodificar.
+
+    Desde o pipeline em partes (set/26) o áudio fica em partNNN.mka (3 faixas AAC) e a publicação só
+    levava *.m4a: o áudio de toda call ficava pra trás e sumia com o `publish --move` (achado 16/11).
+    Guarda só o mix, decisão do Pedro (16/11). Devolve o erro, ou None (pronto ou nada a fazer).
+    """
+    out = os.path.join(src, MIX_AUDIO)
+    parts = sorted(glob.glob(os.path.join(src, "part[0-9][0-9][0-9].mka")))
+    if os.path.isfile(out) or not parts:
+        return None
+    lst = os.path.join(src, ".mix_parts.txt")
+    with open(lst, "w") as f:
+        for p in parts:
+            f.write("file '" + os.path.basename(p).replace("'", "'\\''") + "'\n")
+    tmp = out + ".tmp.m4a"
+    r = run(["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", lst,
+             "-map", "0:a:0", "-c", "copy", "-movflags", "+faststart", tmp], timeout=900)
+    os.remove(lst)
+    want = sum(media_duration(p) for p in parts)
+    got = media_duration(tmp) if r.returncode == 0 and os.path.isfile(tmp) else 0.0
+    if r.returncode != 0 or abs(got - want) > max(2.0, 0.01 * want):
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        return f"ffmpeg rc={r.returncode}, {got:.0f}s de {want:.0f}s: {r.stderr.strip()[-200:]}"
+    os.replace(tmp, out)
+    print(f"✓ {MIX_AUDIO}: {len(parts)} parte(s), {got / 60:.1f} min, {os.path.getsize(out) / 1e6:.1f} MB")
+    return None
+
+
 def files_to_publish(src: str) -> list[str]:
     rels = []
     # copilot.md: relatório do copiloto de call ao vivo, quando ele grava na pasta antes da publicação
@@ -397,6 +430,10 @@ def cmd_publish(a) -> int:
         print(f"✗ sem ata.md em {src}")
         return 1
     dst = dest_dir(src)
+    err = build_mix_audio(src)
+    if err:  # sem o áudio a origem não pode ser apagada: para aqui e a pasta fica pra reprocessar
+        print(f"✗ áudio da call não montado ({err}) — origem mantida")
+        return 1
     rels = files_to_publish(src)
     for rel in rels:
         os.makedirs(os.path.dirname(os.path.join(dst, rel)), exist_ok=True)
@@ -473,6 +510,9 @@ def cleanup_verdict(src: str, min_seconds: float) -> tuple[bool, str]:
                    or os.path.getsize(os.path.join(dst, r)) != os.path.getsize(os.path.join(src, r))]
         # a ata do vault pode ter sido editada (empresa corrigida, galeria): só exige que exista
         missing = [r for r in missing if r != "ata.md"]
+        # publicada antes de o áudio ir junto (set–nov/26): as partes são o único áudio da call
+        if glob.glob(os.path.join(src, "part[0-9][0-9][0-9].mka")) and not os.path.isfile(os.path.join(dst, MIX_AUDIO)):
+            missing.append(MIX_AUDIO)
         if missing:
             return False, f"cópia no vault incompleta ({len(missing)} arquivo(s), ex.: {missing[0]})"
         where = "lixeira do Obsidian" if "/.trash/" in dst else os.path.relpath(dst, VAULT)

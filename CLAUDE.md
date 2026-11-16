@@ -22,10 +22,16 @@ OBS (obs_auto_pipeline_split.py, plugin Python carregado no OBS)
        → lib/transcript.py concat/merge → analyze_meeting.sh (ata.md + tarefas.md)
        → lib/moments.py pick (usa a ata) → lib/vault.py enrich/gallery → notify_discord.sh (+ lib/gallery.py)
        → lib/vault.py publish --move + index
+            (publish monta antes o track1_mix.m4a: faixa 1 de todas as partNNN.mka, sem recodificar)
 ```
 
 Pasta da reunião = `<base>/YYYY-MM-DD_HH-MM[_N]/`. Faixas do OBS: 1 = mix, 2 = desktop
 (participantes), 3 = mic (dono da gravação). Com ≥3 faixas só 2 e 3 são transcritas.
+
+**Áudio no vault = só o mix** (`track1_mix.m4a`, ~70 MB/h, AAC copiado das partes; decisão de 16/11/2026).
+De set a 16/11/2026 o áudio não ia pro vault (publish só levava `*.m4a` e as partes são `.mka`) e sumia
+com o `--move`. Se o mix não monta, o publish falha e a pasta fica; o `cleanup` não apaga pasta com
+`partNNN.mka` cujo mix não está no vault.
 
 ## Mapa de arquivos
 
