@@ -61,6 +61,15 @@ WINDOW_POLL_MS = 5000
 # Título de janela que é a call (aba ativa do navegador ou app PWA)
 CALL_TITLE_RE = re.compile(r"Microsoft Teams|Google Meet")
 retarget_windows = True
+# Fora da gravação o OBS solta o microfone (e o áudio do desktop): sem isso o indicador de mic
+# do sistema fica aceso o dia todo só porque o OBS está aberto. Aponta as fontes de áudio globais
+# para um device inexistente (o pulse não abre stream) e devolve o device real ao gravar.
+release_audio_idle = True
+AUDIO_IDLE_DEVICE = "obs-pipeline-idle"
+AUDIO_SOURCE_IDS = ("pulse_input_capture", "pulse_output_capture")
+GLOBAL_AUDIO_CHANNELS = range(1, 7)   # 1-2 = áudio do desktop, 3-6 = mic/aux
+audio_real_devices = {}               # nome da fonte -> device real antes de soltar
+AUDIO_RELEASE_DELAY_MS = 5000
 
 POLL_INTERVAL_MS = 2000
 VIDEO_EXTS = (".mkv", ".mp4", ".mov", ".webm")
@@ -378,9 +387,56 @@ def run_hook(script, label):
         obs.script_log(obs.LOG_ERROR, f"Falha no gancho {label}: {e}")
 
 
+def set_global_audio(active):
+    """active=True devolve o device real às fontes de áudio globais; False solta (device inexistente).
+    Device real perdido (OBS fechou com a fonte solta e salvou o placeholder) volta como 'default'."""
+    for ch in GLOBAL_AUDIO_CHANNELS:
+        src = obs.obs_get_output_source(ch)
+        if not src:
+            continue
+        try:
+            if obs.obs_source_get_id(src) not in AUDIO_SOURCE_IDS:
+                continue
+            name = obs.obs_source_get_name(src)
+            settings = obs.obs_source_get_settings(src)
+            current = obs.obs_data_get_string(settings, "device_id")
+            target = None
+            if active and current == AUDIO_IDLE_DEVICE:
+                target = audio_real_devices.get(name) or "default"
+            elif not active and current != AUDIO_IDLE_DEVICE:
+                audio_real_devices[name] = current or "default"
+                target = AUDIO_IDLE_DEVICE
+            if target is not None:
+                obs.obs_data_set_string(settings, "device_id", target)
+                obs.obs_source_update(src, settings)
+                obs.script_log(obs.LOG_INFO, f"Áudio '{name}': {'ligado' if active else 'solto'} ({target})")
+            obs.obs_data_release(settings)
+        finally:
+            obs.obs_source_release(src)
+
+
+def release_audio_if_idle():
+    if release_audio_idle and not obs.obs_frontend_recording_active():
+        set_global_audio(False)
+
+
+def deferred_release():
+    """Soltar logo na abertura do OBS vaza o stream que o pulse ainda está abrindo (fica um
+    'Desktop Audio' órfão até fechar o OBS): espera as fontes subirem e só então solta."""
+    obs.timer_remove(deferred_release)
+    release_audio_if_idle()
+
+
+def schedule_release():
+    obs.timer_remove(deferred_release)
+    obs.timer_add(deferred_release, AUDIO_RELEASE_DELAY_MS)
+
+
 def on_recording_started():
     global session_active, meeting_folder, current_file, processed_files
     global part_counter, recording_dir, session_start_ts
+
+    set_global_audio(True)  # normalmente já ligado no STARTING; garante se o evento falhou
 
     # Ganchos e parada automática rodam mesmo com o pipeline desabilitado
     run_hook(call_start_script, "inicio")
@@ -420,6 +476,7 @@ def on_recording_stopped():
 
     obs.timer_remove(check_mic_idle)
     obs.timer_remove(retarget_window_captures)
+    release_audio_if_idle()
     run_hook(call_end_script, "fim")
     if not session_active:
         return
@@ -453,10 +510,17 @@ def on_recording_stopped():
 
 
 def on_event(event):
-    if event == obs.OBS_FRONTEND_EVENT_RECORDING_STARTED:
+    if event == obs.OBS_FRONTEND_EVENT_RECORDING_STARTING:
+        set_global_audio(True)  # antes do 1º frame: o começo da call não sai sem a sua voz
+    elif event == obs.OBS_FRONTEND_EVENT_RECORDING_STARTED:
         on_recording_started()
     elif event == obs.OBS_FRONTEND_EVENT_RECORDING_STOPPED:
         on_recording_stopped()
+    elif event in (obs.OBS_FRONTEND_EVENT_FINISHED_LOADING, obs.OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED):
+        schedule_release()
+    elif event == getattr(obs, "OBS_FRONTEND_EVENT_SCRIPTING_SHUTDOWN", -1):
+        # OBS fechando: devolve o device real antes de salvar a coleção de cenas
+        set_global_audio(True)
 
 
 # === UI ===
@@ -477,6 +541,8 @@ def script_properties():
     obs.obs_properties_add_bool(props, "delete_video", "Apagar vídeo de cada parte após processar")
     obs.obs_properties_add_bool(props, "retarget_windows",
                                 "Reapontar captura de janela (Teams/Meet) durante a gravação")
+    obs.obs_properties_add_bool(props, "release_audio_idle",
+                                "Soltar o microfone (e o áudio do desktop) fora da gravação")
     obs.obs_properties_add_path(
         props, "process_split_script", "1. process_split.sh",
         obs.OBS_PATH_FILE, "Shell scripts (*.sh)", None,
@@ -537,6 +603,7 @@ def script_defaults(settings):
     obs.obs_data_set_default_bool(settings, "delete_video", True)
     obs.obs_data_set_default_bool(settings, "auto_stop_mic", True)
     obs.obs_data_set_default_bool(settings, "retarget_windows", True)
+    obs.obs_data_set_default_bool(settings, "release_audio_idle", True)
     obs.obs_data_set_default_int(settings, "mic_idle_seconds", 10)
     obs.obs_data_set_default_int(settings, "no_call_seconds", 180)
     obs.obs_data_set_default_string(settings, "output_format", "m4a")
@@ -546,7 +613,7 @@ def script_defaults(settings):
 def script_update(settings):
     global process_split_script, finalize_script, delete_video
     global call_start_script, call_end_script, auto_stop_mic, mic_idle_seconds, no_call_seconds
-    global retarget_windows
+    global retarget_windows, release_audio_idle
     global analyze_script, notify_script
     global claude_config_dir, discord_webhook_url, output_format
     global recording_dir_override, enabled
@@ -554,6 +621,11 @@ def script_update(settings):
     delete_video = obs.obs_data_get_bool(settings, "delete_video")
     auto_stop_mic = obs.obs_data_get_bool(settings, "auto_stop_mic")
     retarget_windows = obs.obs_data_get_bool(settings, "retarget_windows")
+    release_audio_idle = obs.obs_data_get_bool(settings, "release_audio_idle")
+    if release_audio_idle:
+        schedule_release()
+    else:
+        set_global_audio(True)
     mic_idle_seconds = obs.obs_data_get_int(settings, "mic_idle_seconds") or 10
     no_call_seconds = obs.obs_data_get_int(settings, "no_call_seconds")
     process_split_script = obs.obs_data_get_string(settings, "process_split_script")
@@ -574,13 +646,17 @@ def script_load(settings):
 
 def script_unload():
     global session_active
+    try:
+        set_global_audio(True)  # script removido/recarregado: não deixa o mic solto sem dono
+    except Exception:
+        pass
     if session_active:
         try:
             obs.timer_remove(check_for_new_split)
         except Exception:
             pass
         session_active = False
-    for cb in (check_mic_idle, retarget_window_captures):
+    for cb in (check_mic_idle, retarget_window_captures, deferred_release):
         try:
             obs.timer_remove(cb)
         except Exception:

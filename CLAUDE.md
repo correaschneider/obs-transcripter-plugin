@@ -89,6 +89,15 @@ com o `--move`. Se o mix não monta, o publish falha e a pasta fica; o `cleanup`
 
 ## Pegadinhas conhecidas
 
+- **Mic solto fora da gravação** (`release_audio_idle`, padrão ligado): parado, o plugin aponta as
+  fontes de áudio globais (Desktop Audio, Mic/Aux) para o device inexistente `obs-pipeline-idle` — o
+  pulse não abre stream e o indicador de microfone do sistema apaga. Religa no `RECORDING_STARTING`
+  (antes do 1º frame) e solta no `RECORDING_STOPPED`. O início da gravação não depende disso (é o
+  Advanced Scene Switcher, pela janela) e a parada por mic ocioso olha os outros apps, não o OBS.
+  Pegadinhas: (1) na abertura do OBS soltar na hora vaza o stream que o pulse ainda está abrindo →
+  solta com atraso (`AUDIO_RELEASE_DELAY_MS`); (2) o OBS salva a cena **antes** do `script_unload`,
+  então a coleção fica com `device_id: obs-pipeline-idle` — o plugin religa com `default`. Tirou o
+  plugin do OBS? Trocar o device do Desktop Audio/Mic/Aux de volta para "Padrão" em Configurações → Áudio.
 - OBS guarda o id da janela em **decimal**; `wmctrl -lx` devolve em **hex**.
 - A captura de janela não reata sozinha quando o app reabre (id novo, título muda): o plugin reaponta
   pela **classe** a cada 5 s.
