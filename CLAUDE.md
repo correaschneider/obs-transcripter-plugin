@@ -56,7 +56,9 @@ com o `--move`. Se o mix não monta, o publish falha e a pasta fica; o `cleanup`
   `python3 lib/vault.py context <dono|empresas|contexto>`. Caminho alternativo: `EMPRESAS_CONFIG`.
 - Env principais: `DISCORD_WEBHOOK_URL`, `CLAUDE_CONFIG_DIR`, `WHISPERX_SERVER_URL`
   (default `http://127.0.0.1:8765`), `OBSIDIAN_VAULT`, `VAULT_PUBLISH`, `DELETE_VIDEO`,
-  `MIN_MEETING_SECONDS` (60), `MOMENTS_PER_PART`, `MOMENTS_MAX`. No plugin, os campos do painel
+  `MIN_MEETING_SECONDS` (60), `MOMENTS_PER_PART`, `MOMENTS_MAX`, `TRANSCRIPT_SOURCE`
+  (`live` = transcrição ao vivo do copiloto primeiro, WhisperX só no que ela não cobrir;
+  usado pela extensão CallCopilot, que grava sem OBS). No plugin, os campos do painel
   do script viram essas envs.
 
 ## Regras
