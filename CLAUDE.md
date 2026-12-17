@@ -56,7 +56,9 @@ com o `--move`. Se o mix não monta, o publish falha e a pasta fica; o `cleanup`
   `python3 lib/vault.py context <dono|empresas|contexto>`. Caminho alternativo: `EMPRESAS_CONFIG`.
 - Env principais: `DISCORD_WEBHOOK_URL`, `CLAUDE_CONFIG_DIR`, `WHISPERX_SERVER_URL`
   (default `http://127.0.0.1:8765`), `OBSIDIAN_VAULT`, `VAULT_PUBLISH`, `DELETE_VIDEO`,
-  `MIN_MEETING_SECONDS` (60), `MOMENTS_PER_PART`, `MOMENTS_MAX`. No plugin, os campos do painel
+  `MIN_MEETING_SECONDS` (60), `MOMENTS_PER_PART`, `MOMENTS_MAX`, `TRANSCRIPT_SOURCE`
+  (`live` = transcrição ao vivo do copiloto primeiro, WhisperX só no que ela não cobrir;
+  usado pela extensão CallCopilot, que grava sem OBS). No plugin, os campos do painel
   do script viram essas envs.
 
 ## Regras
@@ -80,6 +82,10 @@ com o `--move`. Se o mix não monta, o publish falha e a pasta fica; o `cleanup`
 - **WhisperX (reserva) via servidor residente** (`:8765`); a CLI do whisperx só se o servidor estiver
   fora (com os dois carregados a GPU dá OOM).
 - `copilot.md` (relatório do copiloto) entra no `publish` quando estiver na pasta da reunião.
+- **Nome de quem fala:** com `captions.jsonl` na pasta (legendas do Meet/Teams que a extensão
+  CallCopilot grava; `t` em segundos desde o início da gravação), o `transcript.py merge` troca
+  "Participantes" pelo nome de quem mais se sobrepõe no tempo (`lib/speakers.py`; folga
+  `CAPTION_LEAD`/`CAPTION_TAIL`). Sem o arquivo, nada muda.
 - Editou o plugin `.py`? O OBS só pega depois de **↻ recarregar o script**; conferir
   `Loaded python script` no log com horário posterior à edição. Não editar `basic.ini`/cenas com o
   OBS aberto (ele sobrescreve ao fechar).

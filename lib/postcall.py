@@ -18,7 +18,9 @@ que solte a VRAM e espera — o copiloto ao vivo tem prioridade. A captura parad
 
 Uso:  python3 postcall.py <pasta_reuniao> [--part NNN]   (--part reprocessa só uma parte)
 Env:  MOMENTS_PER_PART (3), POSTCALL_WORKERS (2), GPU_BUSY_SECONDS (90), GPU_POLL_SECONDS (20),
-      WHISPERX_SERVER_URL
+      WHISPERX_SERVER_URL, TRANSCRIPT_SOURCE (whisperx | live; default whisperx)
+      TRANSCRIPT_SOURCE=live inverte a ordem: usa a transcrição ao vivo do copiloto e só roda o
+      WhisperX na parte que ela não cobrir (uma transcrição por call, GPU livre).
 Exit: 0 = todas as partes ok; 1 = alguma parte sem transcrição (partNNN.failed).
 """
 
@@ -41,6 +43,7 @@ MOMENTS_PER_PART = os.environ.get("MOMENTS_PER_PART", "3")
 WORKERS = int(os.environ.get("POSTCALL_WORKERS", "2"))
 BUSY_S = float(os.environ.get("GPU_BUSY_SECONDS", "90"))
 POLL_S = float(os.environ.get("GPU_POLL_SECONDS", "20"))
+LIVE_FIRST = os.environ.get("TRANSCRIPT_SOURCE", "whisperx").strip().lower() == "live"
 TRACKS = ("track1_mix", "track2_desktop", "track3_mic")
 FAILED_TAG = "transcrição pós-call"
 
@@ -72,10 +75,25 @@ def transcribed(meeting: str, part: str) -> bool:
     return any(os.path.isfile(os.path.join(meeting, f"{t}_part{part}.json")) for t in TRACKS)
 
 
+def drop_partial(meeting: str, part: str) -> None:
+    """Faixa que uma fonte deixou pela metade não pode misturar com a outra."""
+    for t in TRACKS:
+        for ext in (".json", ".srt"):
+            p = os.path.join(meeting, f"{t}_part{part}{ext}")
+            if os.path.isfile(p):
+                os.remove(p)
+
+
 def transcribe_part(meeting: str, part: str) -> bool:
     if transcribed(meeting, part):
         log(f"⊘ part{part} já transcrita")
         return True
+    if LIVE_FIRST:
+        if py("live_transcript.py", meeting, "--part", part) == 0:
+            log(f"✓ part{part}: transcrição ao vivo do copiloto")
+            return True
+        log(f"⚠ part{part} sem transcrição ao vivo: rodando o WhisperX")
+        drop_partial(meeting, part)
     # o áudio guardado no split; se o split falhou, o vídeo ainda está lá
     audio = next((p for p in [os.path.join(meeting, f"part{part}.mka")]
                   + sorted(glob.glob(os.path.join(meeting, f"part{part}.*")))
@@ -86,14 +104,13 @@ def transcribe_part(meeting: str, part: str) -> bool:
         if py("transcribe.py", audio, "--out-dir", meeting, "--part", part) == 0:
             log(f"✓ part{part} transcrita em {time.time() - t:.0f}s")
             return True
-        log(f"⚠ WhisperX falhou na part{part}: tentando a transcrição ao vivo do copiloto")
+        log(f"⚠ WhisperX falhou na part{part}")
     else:
-        log(f"⚠ part{part} sem áudio: tentando a transcrição ao vivo do copiloto")
-    for t in TRACKS:  # faixa que o WhisperX deixou pela metade não pode misturar com a ao vivo
-        for ext in (".json", ".srt"):
-            p = os.path.join(meeting, f"{t}_part{part}{ext}")
-            if os.path.isfile(p):
-                os.remove(p)
+        log(f"⚠ part{part} sem áudio")
+    if LIVE_FIRST:
+        return False  # a ao vivo já foi tentada antes
+    log(f"→ part{part}: tentando a transcrição ao vivo do copiloto")
+    drop_partial(meeting, part)
     return py("live_transcript.py", meeting, "--part", part) == 0
 
 

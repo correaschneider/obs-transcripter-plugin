@@ -86,6 +86,7 @@ Variáveis de ambiente mais usadas:
 | `VAULT_PUBLISH` | `1` | `0` mantém a reunião só na pasta de gravação |
 | `DELETE_VIDEO` | `1` | `0` mantém o vídeo de cada parte |
 | `MIN_MEETING_SECONDS` | `60` | Abaixo disso não gera ata (gravação acidental) |
+| `TRANSCRIPT_SOURCE` | `whisperx` | `live` usa a transcrição ao vivo do copiloto e só roda o WhisperX no que faltar |
 | `EMPRESAS_CONFIG` | `./empresas.json` | Caminho alternativo da config |
 
 ## Uso manual
